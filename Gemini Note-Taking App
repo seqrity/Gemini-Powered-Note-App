@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Note-Taking App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            color: #1f2937;
+        }
+        .note-card {
+            background-color: #ffffff;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+            transition: transform 0.2s ease-in-out;
+        }
+        .note-card:hover {
+            transform: translateY(-2px);
+        }
+        .loading-spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3b82f6;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center p-4 md:p-8">
+    <div class="max-w-4xl w-full">
+        <header class="text-center mb-10">
+            <h1 class="text-4xl font-extrabold text-gray-900 mb-2">Gemini Notes</h1>
+            <p class="text-gray-600">Your thoughts, inspired by a quote.</p>
+        </header>
+
+        <!-- Note Input Form -->
+        <div class="bg-white p-6 rounded-lg shadow-md mb-8">
+            <h2 class="text-2xl font-semibold text-gray-800 mb-4">Create a New Note</h2>
+            <div id="status-message" class="text-sm font-medium p-2 rounded-md mb-4 text-green-700 bg-green-100 hidden"></div>
+            <textarea id="note-input" class="w-full h-32 p-4 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-4 text-gray-700" placeholder="Write your note here..."></textarea>
+            <div class="flex items-center space-x-4">
+                <button id="save-button" class="px-6 py-2 bg-blue-600 text-white font-semibold rounded-full shadow-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors">
+                    Save Note
+                </button>
+                <div id="loading-indicator" class="loading-spinner hidden"></div>
+            </div>
+        </div>
+        
+        <!-- User ID Display -->
+        <div class="mb-8 p-4 bg-gray-200 rounded-lg text-sm text-gray-600">
+            Your unique user ID is: <span id="user-id" class="font-mono break-all text-gray-800 font-bold"></span>
+        </div>
+
+        <!-- Notes Display Section -->
+        <section id="notes-container" class="space-y-6"></section>
+    </div>
+
+    <!-- Firebase and API Call Scripts -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Firebase Initialization and Authentication ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        
+        let userId = null;
+
+        // Function to handle Firebase authentication
+        const authenticate = async () => {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                userId = auth.currentUser.uid;
+                document.getElementById('user-id').textContent = userId;
+                console.log("Firebase authenticated successfully with user ID:", userId);
+                setupNoteListener();
+            } catch (error) {
+                console.error("Firebase authentication error:", error);
+            }
+        };
+
+        // --- DOM Elements and State ---
+        const noteInput = document.getElementById('note-input');
+        const saveButton = document.getElementById('save-button');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const notesContainer = document.getElementById('notes-container');
+        const statusMessage = document.getElementById('status-message');
+
+        let isSaving = false;
+
+        // --- Gemini API Call Function ---
+        const getGeminiQuote = async () => {
+            const apiKey = "xxx";
+            const apiUrl = `yyy`;
+            const prompt = "Generate a short, inspiring, and unique motivational quote. The quote should be no longer than one sentence.";
+            
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+            };
+
+            const headers = {
+                'Content-Type': 'application/json',
+            };
+            
+            try {
+                let response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: headers,
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    console.error('API Error:', errorData);
+                    throw new Error(`API returned an error: ${response.status} ${response.statusText}`);
+                }
+
+                const result = await response.json();
+                const quote = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (!quote) {
+                    console.error('Gemini API response did not contain a quote.', result);
+                    return "Keep moving forward."; // Fallback quote
+                }
+                return quote.trim();
+            } catch (error) {
+                console.error("Error fetching Gemini quote:", error);
+                return "The only way to do great work is to love what you do. - Steve Jobs"; // Fallback quote
+            }
+        };
+
+        // --- Firestore Operations ---
+
+        // Function to save a new note to Firestore
+        const saveNote = async (text) => {
+            if (isSaving || !userId) {
+                showStatusMessage("Please wait for the previous note to finish saving.", 'red');
+                return;
+            }
+            isSaving = true;
+            saveButton.disabled = true;
+            loadingIndicator.classList.remove('hidden');
+
+            try {
+                showStatusMessage("Generating a motivational quote...", 'blue');
+                const quote = await getGeminiQuote();
+                
+                const fullNoteContent = `${text}\n\n"${quote}"`;
+                
+                const noteData = {
+                    content: fullNoteContent,
+                    timestamp: serverTimestamp(),
+                    userId: userId
+                };
+
+                const notesCollection = collection(db, `/artifacts/${appId}/users/${userId}/notes`);
+                await addDoc(notesCollection, noteData);
+                
+                showStatusMessage("Note saved successfully!", 'green');
+                noteInput.value = ''; // Clear the input field
+            } catch (e) {
+                console.error("Error adding document: ", e);
+                showStatusMessage("Failed to save note. Please try again.", 'red');
+            } finally {
+                isSaving = false;
+                saveButton.disabled = false;
+                loadingIndicator.classList.add('hidden');
+            }
+        };
+
+        // Function to display notes on the UI
+        const displayNotes = (notes) => {
+            notesContainer.innerHTML = ''; // Clear existing notes
+            if (notes.length === 0) {
+                notesContainer.innerHTML = `<p class="text-center text-gray-500 text-lg py-10">No notes found. Create your first one!</p>`;
+                return;
+            }
+            notes.forEach(note => {
+                const noteElement = document.createElement('div');
+                noteElement.className = 'note-card p-6 rounded-lg shadow-md';
+                noteElement.innerHTML = `
+                    <p class="text-gray-800 whitespace-pre-wrap">${note.content}</p>
+                    <p class="text-xs text-gray-400 mt-2 text-right">${note.timestamp ? new Date(note.timestamp.seconds * 1000).toLocaleString() : 'Saving...'}</p>
+                `;
+                notesContainer.appendChild(noteElement);
+            });
+        };
+
+        // --- Real-time Listener ---
+
+        const setupNoteListener = () => {
+            if (!userId) return;
+            const userNotesRef = collection(db, `/artifacts/${appId}/users/${userId}/notes`);
+            const notesQuery = query(userNotesRef);
+            
+            onSnapshot(notesQuery, (querySnapshot) => {
+                const notes = [];
+                querySnapshot.forEach((doc) => {
+                    notes.push({ id: doc.id, ...doc.data() });
+                });
+                // Sort notes by timestamp in descending order
+                notes.sort((a, b) => b.timestamp?.seconds - a.timestamp?.seconds);
+                displayNotes(notes);
+            }, (error) => {
+                console.error("Error listening for real-time updates:", error);
+                showStatusMessage("Failed to load notes. Check your connection.", 'red');
+            });
+        };
+
+        // --- Event Listeners and Initial Setup ---
+        saveButton.addEventListener('click', () => {
+            const noteText = noteInput.value.trim();
+            if (noteText) {
+                saveNote(noteText);
+            } else {
+                showStatusMessage("Note cannot be empty.", 'yellow');
+            }
+        });
+
+        const showStatusMessage = (message, type) => {
+            const colorClasses = {
+                'green': 'bg-green-100 text-green-700',
+                'red': 'bg-red-100 text-red-700',
+                'blue': 'bg-blue-100 text-blue-700',
+                'yellow': 'bg-yellow-100 text-yellow-700'
+            };
+            statusMessage.textContent = message;
+            statusMessage.className = `text-sm font-medium p-2 rounded-md mb-4 ${colorClasses[type]} block`;
+            setTimeout(() => {
+                statusMessage.classList.add('hidden');
+            }, 3000);
+        };
+        
+        // Start the authentication process
+        authenticate();
+
+    </script>
+</body>
+</html>
